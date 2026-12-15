@@ -1,0 +1,512 @@
+/**
+ * Sister-site handoff for the one shared One Mission member profile.
+ * Hub: https://onemissionnetworkandinstitute.org
+ * localStorage key: omni_kingdom_session
+ * This is display state only. These pages do not gate content.
+ *
+ * Sign in:  {hub}/api/kingdom/handoff/start?return=<absolute URL without hash>
+ * Verify:   POST {hub}/api/kingdom/handoff/verify  JSON {token}
+ * Sign out: clear omni_kingdom_session, then
+ *           {hub}/api/kingdom/handoff/signout?return=<absolute URL without hash>
+ *
+ * If the hub is not deployed yet, Sign in stays an ordinary link and a failed
+ * verify still leaves the control on "Sign in".
+ */
+(function (root) {
+  'use strict';
+
+  var HUB = 'https://onemissionnetworkandinstitute.org';
+  var SESSION_KEY = 'omni_kingdom_session';
+  var SESSION_MS = 14 * 24 * 60 * 60 * 1000;
+  var PROFILE_URL = HUB + '/profile.html';
+  var CONTROL_ID = 'omni-kingdom-auth';
+
+  var CSS =
+    '#omni-kingdom-slot{display:inline-flex;align-items:center;flex-shrink:0;}' +
+    '.omni-kingdom-auth{display:inline-flex;align-items:center;gap:0.15rem;flex-shrink:0;color:var(--omni-kingdom-color,#e8e4ff);font-size:0.875rem;}' +
+    '.omni-kingdom-auth a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 0.65rem;box-sizing:border-box;color:inherit;font-family:inherit;font-size:inherit;font-weight:inherit;line-height:1.2;text-decoration:none;white-space:nowrap;border-radius:999px;touch-action:manipulation;background:transparent;}' +
+    '.omni-kingdom-auth a.omni-kingdom-name{max-width:7.5rem;overflow:hidden;text-overflow:ellipsis;}' +
+    '.omni-kingdom-auth a:hover{color:#e8e4ff;}' +
+    '.omni-kingdom-auth a:focus-visible{outline:2px solid currentColor;outline-offset:2px;}' +
+    '@media (max-width:767px){' +
+    'nav.net-nav-desktop{display:flex !important;}' +
+    'nav.net-nav-desktop>a{display:none !important;}' +
+    '}';
+
+  function buildReturnUrl(loc) {
+    loc = loc || {};
+    return String(loc.origin || '') + String(loc.pathname || '') + String(loc.search || '');
+  }
+
+  function buildHandoffStart(returnUrl) {
+    return HUB + '/api/kingdom/handoff/start?return=' + encodeURIComponent(returnUrl || '');
+  }
+
+  function buildHandoffSignout(returnUrl) {
+    return HUB + '/api/kingdom/handoff/signout?return=' + encodeURIComponent(returnUrl || '');
+  }
+
+  function decodePart(value) {
+    var v = String(value || '').replace(/\+/g, '%2B');
+    try {
+      return decodeURIComponent(v);
+    } catch (e) {
+      return String(value || '');
+    }
+  }
+
+  function hashParams(hash) {
+    var raw = String(hash || '');
+    if (raw.charAt(0) === '#') raw = raw.slice(1);
+    var out = { token: '', error: '', saw: false };
+    if (raw.indexOf('omni_handoff') === -1) return out;
+    var parts = raw.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = decodePart(eq === -1 ? part : part.slice(0, eq));
+      var val = decodePart(eq === -1 ? '' : part.slice(eq + 1));
+      if (key === 'omni_handoff') {
+        out.saw = true;
+        out.token = val;
+      } else if (key === 'omni_handoff_error') {
+        out.saw = true;
+        out.error = val;
+      }
+    }
+    return out;
+  }
+
+  function hashWithoutHandoff(hash) {
+    var raw = String(hash || '');
+    if (raw.charAt(0) === '#') raw = raw.slice(1);
+    if (raw.indexOf('omni_handoff') === -1) return raw ? '#' + raw : '';
+    var kept = [];
+    var parts = raw.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = decodePart(eq === -1 ? part : part.slice(0, eq));
+      if (key === 'omni_handoff' || key === 'omni_handoff_error') continue;
+      kept.push(part);
+    }
+    return kept.length ? '#' + kept.join('&') : '';
+  }
+
+  function firstName(name) {
+    var n = String(name || '').replace(/^\s+|\s+$/g, '');
+    if (!n) return '';
+    var token = n.split(/\s+/)[0];
+    var at = token.indexOf('@');
+    if (at !== -1) token = token.slice(0, at);
+    token = token.replace(/^\s+|\s+$/g, '');
+    if (!token) return '';
+    if (token.length > 18) return token.slice(0, 17) + '\u2026';
+    return token;
+  }
+
+  function clearSession(storage) {
+    if (!storage) return;
+    try {
+      storage.removeItem(SESSION_KEY);
+    } catch (e) {}
+  }
+
+  function readSession(storage, now) {
+    if (!storage) return null;
+    var raw;
+    try {
+      raw = storage.getItem(SESSION_KEY);
+    } catch (e) {
+      return null;
+    }
+    if (!raw) return null;
+    var data;
+    try {
+      data = JSON.parse(raw);
+    } catch (e2) {
+      clearSession(storage);
+      return null;
+    }
+    if (!data || typeof data.name !== 'string' || !String(data.name).replace(/^\s+|\s+$/g, '')) {
+      clearSession(storage);
+      return null;
+    }
+    var exp = Number(data.exp_local);
+    if (!isFinite(exp) || exp <= now) {
+      clearSession(storage);
+      return null;
+    }
+    return {
+      name: data.name,
+      prov: data.prov == null ? '' : String(data.prov),
+      exp_local: exp,
+    };
+  }
+
+  function sessionFromVerify(httpOk, body, now) {
+    if (!httpOk || !body || body.ok !== true || !body.name) return null;
+    return {
+      name: String(body.name).slice(0, 120),
+      prov: body.prov == null ? '' : String(body.prov).slice(0, 40),
+      exp_local: now + SESSION_MS,
+    };
+  }
+
+  function accountLinks(session, returnUrl) {
+    var back = returnUrl || '';
+    if (!session) {
+      return [{ kind: 'signin', text: 'Sign in', href: buildHandoffStart(back) }];
+    }
+    var links = [];
+    var short = firstName(session.name);
+    if (short) {
+      links.push({ kind: 'profile', text: short, href: PROFILE_URL });
+    }
+    links.push({ kind: 'signout', text: 'Sign out', href: buildHandoffSignout(back) });
+    return links;
+  }
+
+  function isMobileOnlyMenu(el) {
+    if (!el) return false;
+    var id = el.id || '';
+    return id === 'net-mobile-menu' || id === 'imi-mobile-menu';
+  }
+
+  function isBreakpointHiddenNav(el) {
+    if (!el || !el.classList) return false;
+    if (!el.classList.contains('hidden')) return false;
+    var c = String(el.className || '');
+    return c.indexOf('md:flex') !== -1 || c.indexOf('md:block') !== -1 || c.indexOf('lg:flex') !== -1;
+  }
+
+  /**
+   * Mount the account control where it stays on screen at every width.
+   * site-chrome's desktop nav is display:flex at all widths; below 768px only
+   * its direct links are hidden, so the account control inside it stays visible.
+   * A Tailwind `hidden md:flex` nav is not a safe parent — use the menu button's
+   * always-visible cluster instead. Never mount only inside the hamburger panel.
+   */
+  function chooseMount(doc) {
+    if (!doc || !doc.querySelector) return null;
+    var slot = doc.getElementById ? doc.getElementById('omni-kingdom-slot') : null;
+    if (slot) return { parent: slot, before: null };
+
+    var desktop = doc.querySelector('nav.net-nav-desktop');
+    if (desktop) return { parent: desktop, before: null };
+
+    var navs = doc.querySelectorAll ? doc.querySelectorAll('nav') : [];
+    for (var i = 0; i < navs.length; i++) {
+      if (isMobileOnlyMenu(navs[i]) || isBreakpointHiddenNav(navs[i])) continue;
+      if (navs[i].classList && navs[i].classList.contains('net-nav-desktop')) continue;
+      return { parent: navs[i], before: null };
+    }
+
+    var toggle = doc.querySelector('#net-nav-toggle, #imi-nav-toggle, .net-nav-toggle, .imi-nav-toggle');
+    if (
+      toggle &&
+      toggle.parentElement &&
+      !isMobileOnlyMenu(toggle.parentElement) &&
+      !isBreakpointHiddenNav(toggle.parentElement)
+    ) {
+      return { parent: toggle.parentElement, before: toggle };
+    }
+
+    var header = doc.querySelector('header');
+    if (header) return { parent: header, before: null };
+    if (doc.body) return { parent: doc.body, before: null };
+    return null;
+  }
+
+  function safeStorage(win) {
+    try {
+      var storage = win.localStorage;
+      var probe = '__omni_kingdom_probe';
+      storage.setItem(probe, '1');
+      storage.removeItem(probe);
+      return storage;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function browserEnv(win) {
+    var fetchFn =
+      win && typeof win.fetch === 'function'
+        ? function (url, opts) {
+            return win.fetch(url, opts);
+          }
+        : function () {
+            return Promise.reject(new Error('unavailable'));
+          };
+    return {
+      location: win.location,
+      history: win.history,
+      localStorage: safeStorage(win),
+      fetch: fetchFn,
+    };
+  }
+
+  function verifyToken(fetchFn, token) {
+    return fetchFn(HUB + '/api/kingdom/handoff/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      credentials: 'omit',
+      body: JSON.stringify({ token: token }),
+    }).then(function (res) {
+      return res.json().then(
+        function (data) {
+          return { httpOk: !!res.ok, body: data || {} };
+        },
+        function () {
+          return { httpOk: false, body: {} };
+        }
+      );
+    });
+  }
+
+  function consumeHandoff(env) {
+    var loc = env.location || {};
+    var parsed = hashParams(loc.hash || '');
+    if (!parsed.saw) return Promise.resolve(false);
+
+    function strip() {
+      var next = hashWithoutHandoff(loc.hash || '');
+      var url = String(loc.pathname || '') + String(loc.search || '') + next;
+      if (env.history && env.history.replaceState) {
+        env.history.replaceState(null, '', url);
+      }
+    }
+
+    if (!parsed.token) {
+      strip();
+      return Promise.resolve(false);
+    }
+
+    var token = parsed.token;
+    return verifyToken(env.fetch, token).then(
+      function (result) {
+        strip();
+        var now = Date.now();
+        var session = sessionFromVerify(result.httpOk, result.body, now);
+        if (session && env.localStorage) {
+          try {
+            env.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+          } catch (e) {}
+        }
+        return !!session;
+      },
+      function () {
+        strip();
+        return false;
+      }
+    );
+  }
+
+  function ensureCss(doc) {
+    if (!doc || doc.getElementById(CONTROL_ID + '-css')) return;
+    var style = doc.createElement('style');
+    style.id = CONTROL_ID + '-css';
+    style.textContent = CSS;
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+
+  function closestNav(el) {
+    var n = el;
+    while (n) {
+      if (String(n.tagName || '').toLowerCase() === 'nav') return n;
+      n = n.parentElement || null;
+    }
+    return null;
+  }
+
+  function stateToken(session, loc) {
+    var who = session ? 'in:' + session.name + ':' + session.exp_local : 'out';
+    return who + '|' + buildReturnUrl(loc);
+  }
+
+  function fillAccount(el, session, loc, storage) {
+    var doc = el.ownerDocument;
+    var links = accountLinks(session, buildReturnUrl(loc));
+    el.setAttribute('data-state', stateToken(session, loc));
+    while (el.firstChild) el.removeChild(el.firstChild);
+    for (var i = 0; i < links.length; i++) {
+      var spec = links[i];
+      var a = doc.createElement('a');
+      a.href = spec.href;
+      a.textContent = spec.text;
+      a.className = spec.kind === 'profile' ? 'omni-kingdom-name' : 'omni-kingdom-action';
+      a.rel = 'noopener';
+      if (spec.kind === 'profile') a.title = 'One Mission profile';
+      if (spec.kind === 'signout') {
+        a.addEventListener('click', function () {
+          clearSession(storage);
+        });
+      }
+      el.appendChild(a);
+    }
+  }
+
+  function matchNavColor(doc, el) {
+    if (!doc.defaultView || !doc.defaultView.getComputedStyle) return;
+    var link =
+      doc.querySelector('nav.net-nav-desktop > a') ||
+      doc.querySelector('nav[aria-label="Primary"] a:nth-of-type(2)') ||
+      doc.querySelector('nav[aria-label="Primary"] a') ||
+      doc.querySelector('header nav a');
+    if (!link) return;
+    try {
+      var color = doc.defaultView.getComputedStyle(link).color;
+      if (color) el.style.setProperty('--omni-kingdom-color', color);
+    } catch (e) {}
+  }
+
+  function paint(win) {
+    var doc = win && win.document;
+    if (!doc || !doc.body) return;
+    ensureCss(doc);
+    var mount = chooseMount(doc);
+    if (!mount || !mount.parent) return;
+    var parent = mount.parent;
+    var before = mount.before || null;
+    var storage = safeStorage(win);
+    var session = readSession(storage, Date.now());
+    var state = stateToken(session, win.location || {});
+    var existing = doc.getElementById(CONTROL_ID);
+    var placed =
+      existing &&
+      existing.parentNode === parent &&
+      (!before || existing.nextSibling === before) &&
+      existing.getAttribute('data-state') === state &&
+      existing.firstChild;
+    if (placed) return;
+
+    var parentIsNav = String(parent.tagName || '').toLowerCase() === 'nav' || !!closestNav(parent);
+    var el = existing;
+    if (!el) {
+      el = doc.createElement('span');
+      el.id = CONTROL_ID;
+    }
+    el.className = 'omni-kingdom-auth';
+    el.setAttribute('role', parentIsNav ? 'group' : 'navigation');
+    el.setAttribute('aria-label', 'Account');
+    if (el.parentNode !== parent || (before && el.nextSibling !== before)) {
+      if (before) parent.insertBefore(el, before);
+      else parent.appendChild(el);
+    }
+    if (el.getAttribute('data-state') !== state || !el.firstChild) {
+      fillAccount(el, session, win.location || {}, storage);
+    }
+    matchNavColor(doc, el);
+  }
+
+  function observe(win) {
+    if (!win.MutationObserver || !win.document || !win.document.body) return;
+    if (win.__omniKingdomAuthObserver) return;
+    var timer = null;
+    var obs = new win.MutationObserver(function () {
+      if (timer) return;
+      timer = win.setTimeout(function () {
+        timer = null;
+        try {
+          paint(win);
+        } catch (e) {
+          console.warn('[omni-kingdom-auth]');
+        }
+      }, 30);
+    });
+    obs.observe(win.document.body, { childList: true, subtree: true });
+    win.__omniKingdomAuthObserver = obs;
+  }
+
+  function boot(win) {
+    if (!win || !win.document || win.__omniKingdomAuth) return;
+    win.__omniKingdomAuth = true;
+    win.omniKingdomPaint = function () {
+      try {
+        paint(win);
+      } catch (e) {
+        console.warn('[omni-kingdom-auth]');
+      }
+    };
+
+    function start() {
+      try {
+        paint(win);
+        observe(win);
+      } catch (e) {
+        console.warn('[omni-kingdom-auth]');
+      }
+      consumeHandoff(browserEnv(win)).then(
+        function () {
+          try {
+            paint(win);
+          } catch (e2) {
+            console.warn('[omni-kingdom-auth]');
+          }
+        },
+        function () {
+          try {
+            paint(win);
+          } catch (e3) {
+            console.warn('[omni-kingdom-auth]');
+          }
+        }
+      );
+    }
+
+    if (win.document.readyState === 'loading') {
+      win.document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
+
+    win.addEventListener('pageshow', function (event) {
+      if (!event || !event.persisted) return;
+      var hash = (win.location && win.location.hash) || '';
+      if (hash.indexOf('omni_handoff') !== -1) {
+        consumeHandoff(browserEnv(win)).then(
+          function () {
+            win.omniKingdomPaint();
+          },
+          function () {
+            win.omniKingdomPaint();
+          }
+        );
+      } else {
+        win.omniKingdomPaint();
+      }
+    });
+  }
+
+  var api = {
+    HUB: HUB,
+    SESSION_KEY: SESSION_KEY,
+    SESSION_MS: SESSION_MS,
+    PROFILE_URL: PROFILE_URL,
+    buildReturnUrl: buildReturnUrl,
+    buildHandoffStart: buildHandoffStart,
+    buildHandoffSignout: buildHandoffSignout,
+    hashParams: hashParams,
+    hashWithoutHandoff: hashWithoutHandoff,
+    firstName: firstName,
+    readSession: readSession,
+    clearSession: clearSession,
+    sessionFromVerify: sessionFromVerify,
+    accountLinks: accountLinks,
+    chooseMount: chooseMount,
+    consumeHandoff: consumeHandoff,
+    boot: boot,
+    paint: paint,
+  };
+
+  if (typeof module === 'object' && module && module.exports && typeof document === 'undefined') {
+    module.exports = api;
+  }
+
+  if (typeof document !== 'undefined') {
+    api.boot(root);
+  }
+})(typeof window !== 'undefined' ? window : this);
