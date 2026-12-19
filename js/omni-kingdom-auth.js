@@ -5,7 +5,7 @@
  * This is display state only. These pages do not gate content.
  *
  * Sign in:  {hub}/api/kingdom/handoff/start?return=<absolute URL without hash>
- * Verify:   POST {hub}/api/kingdom/handoff/verify  JSON {token}
+ * Verify:   POST {hub}/api/kingdom/handoff/verify  text/plain JSON {token}
  * Sign out: clear omni_kingdom_session, then
  *           {hub}/api/kingdom/handoff/signout?return=<absolute URL without hash>
  *
@@ -250,9 +250,11 @@
   }
 
   function verifyToken(fetchFn, token) {
+    // text/plain keeps this a CORS simple request. Azure SWA currently
+    // strips CORS headers from OPTIONS preflights for application/json.
     return fetchFn(HUB + '/api/kingdom/handoff/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'text/plain', Accept: 'application/json' },
       credentials: 'omit',
       body: JSON.stringify({ token: token }),
     }).then(function (res) {

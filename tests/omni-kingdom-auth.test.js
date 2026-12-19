@@ -186,6 +186,8 @@ test('handoff hash keeps a plus in the token and strips it after verify', async 
   assert.equal(calls[0].url, HUB + '/api/kingdom/handoff/verify');
   assert.equal(calls[0].opts.method, 'POST');
   assert.equal(calls[0].opts.credentials, 'omit');
+  assert.equal(calls[0].opts.headers['Content-Type'], 'text/plain');
+  assert.equal(calls[0].opts.headers.Accept, 'application/json');
   assert.deepEqual(JSON.parse(calls[0].opts.body), { token: 'abc+def+xyz' });
   assert.equal(history[0], '/tv#chapter=1');
   const saved = JSON.parse(storage.getItem(auth.SESSION_KEY));
@@ -334,10 +336,51 @@ test('every html page loads the shared control, and the nav stays visible on a p
   }
 });
 
-test('a Content-Security-Policy in vercel.json must allow the hub', () => {
+test('handoff verify uses a CORS simple request so Azure preflight cannot strip it', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'js/omni-kingdom-auth.js'), 'utf8');
+  assert.match(source, /Content-Type': 'text\/plain'/);
+  assert.equal(source.includes("Content-Type': 'application/json'"), false);
+});
+
+test('vercel.json permanently redirects .com hosts to .org and ships a hub-safe CSP', () => {
   const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
-  const blob = JSON.stringify(vercel);
-  if (blob.includes('Content-Security-Policy')) {
-    assert.match(blob, /onemissionnetworkandinstitute\.org/);
+  const hosts = (vercel.redirects || []).map((rule) => ({
+    host: rule.has && rule.has[0] && rule.has[0].value,
+    destination: rule.destination,
+    permanent: rule.permanent,
+    source: rule.source,
+  }));
+  assert.deepEqual(
+    hosts.map((rule) => rule.host).sort(),
+    ['instituteofmatureimagination\\.com', 'www\\.instituteofmatureimagination\\.com']
+  );
+  for (const rule of hosts) {
+    assert.equal(rule.permanent, true);
+    assert.equal(rule.source, '/:path*');
+    assert.equal(rule.destination, 'https://instituteofmatureimagination.org/:path*');
+  }
+
+  const cspHeader = (vercel.headers || [])
+    .flatMap((entry) => entry.headers || [])
+    .find((header) => header.key === 'Content-Security-Policy');
+  assert.ok(cspHeader, 'Content-Security-Policy header');
+  const csp = cspHeader.value;
+  for (const needle of [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com",
+    'https://www.googletagmanager.com',
+    "style-src 'self' 'unsafe-inline'",
+    'https://img.youtube.com',
+    'https://unavatar.io',
+    'https://omnitv110430099.blob.core.windows.net',
+    'https://onemissionnetworkandinstitute.org',
+    'https://analytics.google.com',
+    'https://stats.g.doubleclick.net',
+    'https://formsubmit.co',
+    'https://api.github.com',
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+  ]) {
+    assert.equal(csp.includes(needle), true, needle);
   }
 });
