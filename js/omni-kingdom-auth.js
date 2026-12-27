@@ -355,9 +355,11 @@
   }
 
   function exchangeMemberSession(fetchFn, token) {
+    // text/plain keeps this a CORS simple request. Azure SWA currently
+    // answers application/json preflights with 204 and no Allow-Origin.
     return fetchFn(HUB + '/api/kingdom/handoff/member-session', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'text/plain' },
       credentials: 'omit',
       body: JSON.stringify({ token: token }),
     }).then(function (res) {

@@ -1,9 +1,9 @@
 /**
  * Membership status bar for the private OMNI membership preview.
  * Off unless OMNI_MEMBERSHIP_PREVIEW is enabled on a local review host.
- * Local review uses labeled fictional sample data. Real member values come
- * only from GET /api/membership-preview/me and /me/usage with a verified
- * preview session. Missing values stay unavailable; they are never invented.
+ * Real member values come only from GET /api/membership-preview/me and
+ * /me/usage with a verified preview session. Missing values stay unavailable.
+ * Fictional samples appear only in explicit local sample-review mode.
  */
 (function (root) {
   'use strict';
@@ -13,7 +13,9 @@
   var USAGE_URL = HUB + '/profile.html#my-usage';
   var SESSION_KEY = 'omni_membership_preview_session';
   var BAR_ID = 'omni-membership-status';
-  var SAMPLE_NOTE = 'Fictional sample data for local review.';
+  var SAMPLE_FLAG = 'OMNI_MEMBERSHIP_SAMPLE';
+  var SAMPLE_NOTE = 'Sample';
+  var PREVIEW_NOTE = 'Preview';
 
   var CSS =
     '#' + BAR_ID + '{box-sizing:border-box;color:#e8e4ff;font:600 13px/1.25 system-ui,sans-serif;}' +
@@ -37,6 +39,8 @@
     '#' + BAR_ID + ' .oms-note{margin:0.7rem 0;color:rgba(232,228,255,0.78);font-weight:500;}' +
     '#' + BAR_ID + ' .oms-history{display:block;margin-top:0.4rem;padding:0.7rem 0.8rem;border-radius:0.8rem;background:rgba(148,163,184,0.16);color:#e8e4ff;text-align:center;text-decoration:none;}' +
     '#' + BAR_ID + ' .oms-sample{margin:0.55rem 0 0;font-size:0.72rem;color:#fbbf24;font-weight:600;}' +
+    '#' + BAR_ID + ' .oms-badge{display:block;margin-top:0.2rem;font-size:0.62rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#fbbf24;}' +
+    '#' + BAR_ID + ' .oms-badge.oms-preview{color:rgba(232,228,255,0.7);}' +
     '#' + BAR_ID + '.oms-desktop{display:flex;justify-content:center;padding:0.55rem 0.75rem 0.15rem;position:relative;}' +
     '#' + BAR_ID + '.oms-desktop .oms-bar{width:min(42rem,100%);padding:0.2rem;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(255,255,255,0.1);}' +
     '#' + BAR_ID + '.oms-desktop .oms-item{flex-direction:row;gap:0.45rem;padding:0.45rem 0.7rem;}' +
@@ -46,8 +50,10 @@
     '#' + BAR_ID + '.oms-desktop .oms-panel{top:calc(100% - 0.1rem);left:50%;transform:translateX(-50%);}' +
     '#' + BAR_ID + '.oms-mobile{position:fixed;left:0.6rem;right:0.6rem;bottom:calc(0.55rem + env(safe-area-inset-bottom,0px));z-index:50;padding:0.35rem;border-radius:1.15rem;background:rgba(10,14,28,0.96);border:1px solid rgba(255,255,255,0.1);box-shadow:0 10px 30px rgba(0,0,0,0.4);}' +
     '#' + BAR_ID + '.oms-mobile .oms-panel{left:0;right:0;bottom:calc(100% + 0.45rem);width:auto;z-index:10002;}' +
-    'body.oms-status-open-mobile{padding-bottom:calc(8.4rem + env(safe-area-inset-bottom,0px));}' +
-    'body.oms-status-open-mobile #omni-fb-btn{bottom:calc(7.6rem + env(safe-area-inset-bottom,0px));}' +
+    'body.oms-status-open-mobile{padding-bottom:calc(12.5rem + env(safe-area-inset-bottom,0px));}' +
+    'body.oms-status-open-mobile::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(8.6rem + env(safe-area-inset-bottom,0px));background:#07060f;z-index:49;pointer-events:none;}' +
+    'body.oms-status-open-mobile footer,body.oms-status-open-mobile main{scroll-margin-bottom:calc(12.5rem + env(safe-area-inset-bottom,0px));}' +
+    'body.oms-status-open-mobile #omni-fb-btn{bottom:calc(8.8rem + env(safe-area-inset-bottom,0px));}' +
     'body.oms-panel-open #omni-fb-btn{visibility:hidden;}' +
     '@media (max-width:390px){#' + BAR_ID + ' .oms-value{font-size:0.84rem;}#' + BAR_ID + ' .oms-sub{font-size:0.64rem;}}';
 
@@ -203,10 +209,13 @@
     else if (member.plan_status === 'existing' || member.live_overlay) membershipSub = 'Current plan';
     else if (label) membershipSub = label;
 
+    var liveOverlay = !!member.live_overlay;
     return {
       available: true,
-      sample: !!(member.sample || (usageBody && usageBody.sample) || (meBody && meBody.member && meBody.member.sample)),
+      sample: false,
       localSample: false,
+      liveOverlay: liveOverlay,
+      preview: true,
       member: member,
       period: period,
       settings: settings,
@@ -241,7 +250,7 @@
 
   function localSampleStatus(now) {
     var end = new Date('2026-12-31T00:00:00.000Z');
-    return statusFromResponses(
+    var mapped = statusFromResponses(
       {
         ok: true,
         member: {
@@ -278,6 +287,10 @@
       },
       now
     );
+    mapped.localSample = true;
+    mapped.sample = true;
+    mapped.preview = false;
+    return mapped;
   }
 
   function fetchJson(fetchFn, url, token) {
@@ -300,15 +313,69 @@
     });
   }
 
-  function loadStatus(win) {
+  function querySampleValue(search) {
+    var raw = String(search || '');
+    if (raw.charAt(0) === '?') raw = raw.slice(1);
+    if (!raw) return '';
+    var parts = raw.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = eq === -1 ? part : part.slice(0, eq);
+      if (key === SAMPLE_FLAG) return eq === -1 ? '1' : part.slice(eq + 1);
+    }
+    return '';
+  }
+
+  function flagOn(value) {
+    var v = String(value == null ? '' : value)
+      .replace(/^\s+|\s+$/g, '')
+      .toLowerCase();
+    return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+  }
+
+  function flagOff(value) {
+    var v = String(value == null ? '' : value)
+      .replace(/^\s+|\s+$/g, '')
+      .toLowerCase();
+    return v === '0' || v === 'false' || v === 'no' || v === 'off';
+  }
+
+  function sampleReviewEnabled(loc, storage) {
+    loc = loc || {};
     var auth = authApi();
-    var local = auth && auth.isLocalReviewHost((win.location || {}).hostname);
+    if (!auth || !auth.isLocalReviewHost(loc.hostname)) return false;
+    var query = querySampleValue(loc.search);
+    if (flagOn(query)) return true;
+    if (flagOff(query)) return false;
+    if (!storage) return false;
+    try {
+      return flagOn(storage.getItem(SAMPLE_FLAG));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function rememberSampleFlag(loc, storage) {
+    loc = loc || {};
+    var auth = authApi();
+    if (!storage || !auth || !auth.isLocalReviewHost(loc.hostname)) return;
+    var query = querySampleValue(loc.search);
+    try {
+      if (flagOn(query)) storage.setItem(SAMPLE_FLAG, '1');
+      else if (flagOff(query)) storage.removeItem(SAMPLE_FLAG);
+    } catch (e) {}
+  }
+
+  function loadStatus(win, signedIn) {
     var sessionStore = null;
     try {
       sessionStore = win.sessionStorage;
     } catch (e) {}
+    rememberSampleFlag(win.location || {}, sessionStore);
     var previewSession = readPreviewSession(sessionStore);
-    if (previewSession && typeof win.fetch === 'function') {
+    if (signedIn && previewSession && typeof win.fetch === 'function') {
       return Promise.all([
         fetchJson(win.fetch.bind(win), API + '/api/membership-preview/me', previewSession.session_token),
         fetchJson(win.fetch.bind(win), API + '/api/membership-preview/me/usage', previewSession.session_token),
@@ -319,6 +386,8 @@
           }
           var mapped = statusFromResponses(pair[0].ok ? pair[0].body : null, pair[1].ok ? pair[1].body : pair[0].body, Date.now());
           mapped.needsRefresh = false;
+          mapped.localSample = false;
+          mapped.sample = false;
           return mapped;
         },
         function () {
@@ -326,14 +395,19 @@
         }
       );
     }
-    if (local) {
+    if (!signedIn && sampleReviewEnabled(win.location || {}, sessionStore)) {
       var sample = localSampleStatus(Date.now());
       sample.localSample = true;
       sample.sample = true;
+      sample.preview = false;
       return Promise.resolve(sample);
     }
-    var missing = unavailableStatus('Refresh sign-in to load your membership details, or open My usage.');
-    missing.needsRefresh = true;
+    var missing = unavailableStatus(
+      signedIn
+        ? 'Membership details are unavailable. Refresh sign-in or open My usage.'
+        : 'Sign in to load membership details, or open explicit sample review.'
+    );
+    missing.needsRefresh = !!signedIn;
     return Promise.resolve(missing);
   }
 
@@ -376,7 +450,11 @@
       '<a class="oms-history" href="' +
       USAGE_URL +
       '">View usage history</a>';
-    var sample = status.localSample ? '<p class="oms-sample">' + SAMPLE_NOTE + '</p>' : '';
+    var sample = status.localSample
+      ? '<p class="oms-sample">' + SAMPLE_NOTE + '</p>'
+      : status.preview
+        ? '<p class="oms-sample oms-preview">' + PREVIEW_NOTE + '</p>'
+        : '';
     if (!status.available) {
       return (
         '<h2>Membership</h2><p class="oms-note">' +
@@ -413,7 +491,9 @@
         '<h2>Free allowance</h2><p class="oms-hero">' +
         (status.allowance.left ? status.allowance.left + ' left' : 'Unavailable') +
         '</p><p class="oms-muted">' +
-        (status.allowance.total ? 'of your ' + status.allowance.total + ' sample free allowance' : 'Allowance details are unavailable.') +
+        (status.allowance.total
+          ? 'of your ' + status.allowance.total + (status.localSample ? ' sample free allowance' : ' free allowance')
+          : 'Allowance details are unavailable.') +
         '</p>' +
         meter +
         '<div class="oms-row"><span>AI usage</span><span>' +
@@ -486,6 +566,7 @@
       mobile ? 'm' : 'd',
       status.available ? '1' : '0',
       status.localSample ? '1' : '0',
+      status.preview ? '1' : '0',
       status.membership.value,
       status.membership.sub,
       status.allowance.value,
@@ -540,6 +621,8 @@
         '</span></button>';
     }
     html += '</div>';
+    if (status.localSample) html += '<span class="oms-badge">Sample</span>';
+    else if (status.preview && status.available) html += '<span class="oms-badge oms-preview">Preview</span>';
     bar.innerHTML = html;
     if (mobile) {
       doc.body.appendChild(bar);
@@ -566,14 +649,25 @@
       return Promise.resolve(false);
     }
     var session = auth && auth.readSession(win.localStorage, Date.now());
-    if (!session) {
+    var sessionStore = null;
+    try {
+      sessionStore = win.sessionStorage;
+    } catch (e) {}
+    rememberSampleFlag(win.location || {}, sessionStore);
+    var sampleMode = sampleReviewEnabled(win.location || {}, sessionStore);
+    if (!session && !sampleMode) {
       hideBar(win);
       try {
         clearPreviewSession(win.sessionStorage);
-      } catch (e) {}
+      } catch (e2) {}
       return Promise.resolve(false);
     }
-    return loadStatus(win).then(function (status) {
+    if (!session) {
+      try {
+        clearPreviewSession(win.sessionStorage);
+      } catch (e3) {}
+    }
+    return loadStatus(win, !!session).then(function (status) {
       renderBar(win, status);
       return true;
     });
@@ -608,7 +702,12 @@
   var api = {
     SESSION_KEY: SESSION_KEY,
     USAGE_URL: USAGE_URL,
+    SAMPLE_FLAG: SAMPLE_FLAG,
     SAMPLE_NOTE: SAMPLE_NOTE,
+    PREVIEW_NOTE: PREVIEW_NOTE,
+    sampleReviewEnabled: sampleReviewEnabled,
+    rememberSampleFlag: rememberSampleFlag,
+    loadStatus: loadStatus,
     statusFromResponses: statusFromResponses,
     localSampleStatus: localSampleStatus,
     unavailableStatus: unavailableStatus,

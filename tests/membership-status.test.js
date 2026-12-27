@@ -82,7 +82,8 @@ test('local sample is labeled and matches the approved free-allowance preview', 
   assert.equal(sample.allowance.value, '$0.94');
   assert.equal(sample.credits.value, '0');
   assert.equal(sample.usage.value, '$0.06');
-  assert.equal(status.SAMPLE_NOTE.includes('Fictional sample'), true);
+  assert.equal(sample.localSample, true);
+  assert.equal(status.SAMPLE_NOTE, 'Sample');
   assert.equal(status.USAGE_URL, 'https://onemissionnetworkandinstitute.org/profile.html#my-usage');
 });
 
@@ -129,6 +130,8 @@ test('handoff exchanges a member session only when the preview flag is on', asyn
   assert.equal(ok, true);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].url, 'https://onemissionnetworkandinstitute.org/api/kingdom/handoff/member-session');
+  assert.equal(calls[1].opts.headers['Content-Type'], 'text/plain');
+  assert.equal(calls[1].opts.headers.Accept, undefined);
   assert.deepEqual(JSON.parse(calls[1].opts.body), { token: 'handoff-token' });
   assert.equal(JSON.parse(previewStore.getItem(auth.PREVIEW_SESSION_KEY)).session_token, 'preview_session_example');
   auth.clearPreviewSession(previewStore);
@@ -162,6 +165,68 @@ test('flag off handoff does not call the member-session endpoint', async () => {
   assert.deepEqual(calls, ['https://onemissionnetworkandinstitute.org/api/kingdom/handoff/verify']);
 });
 
+test('signed-in members never receive fictional sample fallback', async () => {
+  const win = {
+    location: { hostname: 'localhost', search: '?OMNI_MEMBERSHIP_PREVIEW=1' },
+    sessionStorage: memoryStorage({ OMNI_MEMBERSHIP_PREVIEW: '1' }),
+    fetch() {
+      throw new Error('fetch should not run without a preview session');
+    },
+  };
+  const missing = await status.loadStatus(win, true);
+  assert.equal(missing.available, false);
+  assert.equal(missing.localSample, undefined);
+  assert.equal(missing.membership.value, '—');
+  assert.equal(String(missing.allowance.value).includes('0.94'), false);
+
+  const sampleWin = {
+    location: { hostname: 'localhost', search: '?OMNI_MEMBERSHIP_PREVIEW=1&OMNI_MEMBERSHIP_SAMPLE=1' },
+    sessionStorage: memoryStorage(),
+  };
+  const sample = await status.loadStatus(sampleWin, false);
+  assert.equal(sample.localSample, true);
+  assert.equal(sample.membership.value, 'Free');
+
+  const signedInSample = await status.loadStatus(sampleWin, true);
+  assert.equal(signedInSample.available, false);
+  assert.notEqual(signedInSample.localSample, true);
+});
+
+test('live overlay member data is not labeled fictional sample', () => {
+  const mapped = status.statusFromResponses(
+    {
+      ok: true,
+      member: {
+        sample: true,
+        live_overlay: true,
+        plan: 'basic',
+        plan_status: 'existing',
+        allowance_left_cents: 0,
+        prepaid_credits: 12,
+      },
+    },
+    {
+      ok: true,
+      sample: true,
+      member: {
+        sample: true,
+        live_overlay: true,
+        plan: 'basic',
+        plan_status: 'existing',
+        allowance_left_cents: 0,
+        prepaid_credits: 12,
+      },
+      this_period: { equivalent_cost_usd: '0.20', ai_usage_count: 1, sms_segments: 0 },
+    },
+    Date.now()
+  );
+  assert.equal(mapped.liveOverlay, true);
+  assert.equal(mapped.sample, false);
+  assert.equal(mapped.localSample, false);
+  assert.equal(mapped.preview, true);
+  assert.equal(mapped.membership.value, 'Basic');
+});
+
 test('status bar script is shared and pages stay intact', () => {
   const authSource = fs.readFileSync(path.join(ROOT, 'js/omni-kingdom-auth.js'), 'utf8');
   const statusSource = fs.readFileSync(path.join(ROOT, 'js/omni-membership-status.js'), 'utf8');
@@ -171,5 +236,8 @@ test('status bar script is shared and pages stay intact', () => {
   assert.match(statusSource, /\.oms-mobile \.oms-item\{flex-direction:column/);
   assert.match(statusSource, /\.oms-copy\{display:flex;flex-direction:column/);
   assert.match(statusSource, /\.oms-meter\{display:block;width:2\.2rem;height:0\.22rem/);
+  assert.match(statusSource, /padding-bottom:calc\(12\.5rem/);
+  assert.match(statusSource, /oms-badge">Sample/);
+  assert.equal(statusSource.includes('if (local)'), false);
   assert.equal(statusSource.includes('X-OMNI-Admin-Secret'), false);
 });
