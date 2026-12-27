@@ -337,20 +337,100 @@
     } catch (e) {}
   }
 
-  function savePreviewSession(storage, body, origin) {
-    if (!storage || !body || body.ok !== true || body.role !== 'member' || !body.session_token) return false;
+  function isPreviewMemberToken(token) {
+    var value = String(token || '');
+    return value.indexOf('preview_') === 0 && value.indexOf('preview_steward_') !== 0;
+  }
+
+  function previewExpiryMs(expiresAt, now) {
+    if (expiresAt == null || expiresAt === '') return now + 72 * 60 * 60 * 1000;
+    if (typeof expiresAt === 'number' || /^\d+$/.test(String(expiresAt))) {
+      var n = Number(expiresAt);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    var parsed = Date.parse(String(expiresAt));
+    return isFinite(parsed) ? parsed : NaN;
+  }
+
+  function savePreviewSession(storage, body, origin, now) {
+    if (!storage || !body || body.ok !== true || body.role !== 'member' || !isPreviewMemberToken(body.session_token)) {
+      return false;
+    }
+    var stamp = now || Date.now();
+    var expires = previewExpiryMs(body.expires_at, stamp);
+    if (!isFinite(expires) || expires <= stamp) return false;
     try {
       storage.setItem(
         PREVIEW_SESSION_KEY,
         JSON.stringify({
           session_token: String(body.session_token),
-          token_type: body.token_type == null ? '' : String(body.token_type),
+          token_type: body.token_type == null ? 'preview_member' : String(body.token_type),
           origin: body.origin == null ? String(origin || '') : String(body.origin),
+          expires_at: new Date(expires).toISOString(),
         })
       );
       return true;
     } catch (e) {
       return false;
+    }
+  }
+
+  function readPreviewSession(storage, now) {
+    if (!storage) return null;
+    try {
+      var raw = storage.getItem(PREVIEW_SESSION_KEY);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!data || !isPreviewMemberToken(data.session_token)) {
+        clearPreviewSession(storage);
+        return null;
+      }
+      var expires = previewExpiryMs(data.expires_at, now || Date.now());
+      if (!data.expires_at || !isFinite(expires) || expires <= (now || Date.now())) {
+        clearPreviewSession(storage);
+        return null;
+      }
+      return data;
+    } catch (e) {
+      clearPreviewSession(storage);
+      return null;
+    }
+  }
+
+  function revokePreviewSession(fetchFn, token) {
+    if (!isPreviewMemberToken(token) || typeof fetchFn !== 'function') return Promise.resolve(false);
+    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (ctrl) ctrl.abort();
+    }, 1200);
+    return fetchFn('https://onemission-omni-chat.azurewebsites.net/api/membership-preview/session/revoke', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      credentials: 'omit',
+      keepalive: true,
+      signal: ctrl ? ctrl.signal : undefined,
+    }).then(
+      function () {
+        clearTimeout(timer);
+        return true;
+      },
+      function () {
+        clearTimeout(timer);
+        return false;
+      }
+    );
+  }
+
+  function signOutPreview(win, storage) {
+    var preview = null;
+    try {
+      preview = readPreviewSession(storage, Date.now());
+    } catch (e) {}
+    clearPreviewSession(storage);
+    if (preview && win && typeof win.fetch === 'function') {
+      revokePreviewSession(function (url, opts) {
+        return win.fetch(url, opts);
+      }, preview.session_token);
     }
   }
 
@@ -516,7 +596,7 @@
         a.addEventListener('click', function () {
           clearSession(storage);
           try {
-            clearPreviewSession(doc.defaultView && doc.defaultView.sessionStorage);
+            signOutPreview(doc.defaultView, doc.defaultView && doc.defaultView.sessionStorage);
           } catch (e) {}
         });
       }
@@ -673,7 +753,11 @@
     PREVIEW_SESSION_KEY: PREVIEW_SESSION_KEY,
     exchangeMemberSession: exchangeMemberSession,
     savePreviewSession: savePreviewSession,
+    readPreviewSession: readPreviewSession,
     clearPreviewSession: clearPreviewSession,
+    isPreviewMemberToken: isPreviewMemberToken,
+    revokePreviewSession: revokePreviewSession,
+    signOutPreview: signOutPreview,
     buildReturnUrl: buildReturnUrl,
     buildHandoffStart: buildHandoffStart,
     buildHandoffSignout: buildHandoffSignout,

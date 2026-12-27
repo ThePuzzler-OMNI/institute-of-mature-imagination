@@ -133,7 +133,9 @@ test('handoff exchanges a member session only when the preview flag is on', asyn
   assert.equal(calls[1].opts.headers['Content-Type'], 'text/plain');
   assert.equal(calls[1].opts.headers.Accept, undefined);
   assert.deepEqual(JSON.parse(calls[1].opts.body), { token: 'handoff-token' });
-  assert.equal(JSON.parse(previewStore.getItem(auth.PREVIEW_SESSION_KEY)).session_token, 'preview_session_example');
+  const saved = JSON.parse(previewStore.getItem(auth.PREVIEW_SESSION_KEY));
+  assert.equal(saved.session_token, 'preview_session_example');
+  assert.equal(Date.parse(saved.expires_at) > Date.now(), true);
   auth.clearPreviewSession(previewStore);
   assert.equal(previewStore.getItem(auth.PREVIEW_SESSION_KEY), null);
 });
@@ -225,6 +227,118 @@ test('live overlay member data is not labeled fictional sample', () => {
   assert.equal(mapped.localSample, false);
   assert.equal(mapped.preview, true);
   assert.equal(mapped.membership.value, 'Basic');
+});
+
+test('expired preview sessions are cleared and never fall back to samples', async () => {
+  const store = memoryStorage({
+    omni_membership_preview_session: JSON.stringify({
+      session_token: 'preview_expired',
+      expires_at: '2020-01-01T00:00:00.000Z',
+    }),
+  });
+  assert.equal(auth.readPreviewSession(store, Date.now()), null);
+  assert.equal(store.getItem('omni_membership_preview_session'), null);
+
+  const win = {
+    location: { hostname: 'localhost', search: '?OMNI_MEMBERSHIP_PREVIEW=1' },
+    sessionStorage: memoryStorage({
+      OMNI_MEMBERSHIP_PREVIEW: '1',
+      omni_membership_preview_session: JSON.stringify({
+        session_token: 'preview_live',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    }),
+    fetch() {
+      return Promise.resolve({
+        ok: false,
+        status: 401,
+        json() {
+          return Promise.resolve({ detail: 'unauthorized' });
+        },
+      });
+    },
+  };
+  const denied = await status.loadStatus(win, true);
+  assert.equal(denied.available, false);
+  assert.notEqual(denied.localSample, true);
+  assert.equal(denied.membership.value, '—');
+  assert.equal(win.sessionStorage.getItem('omni_membership_preview_session'), null);
+});
+
+test('sign-out revokes only preview tokens and does not wait on a slow revoke', async () => {
+  const calls = [];
+  const win = {
+    fetch(url, opts) {
+      calls.push({ url, opts });
+      return new Promise(() => {});
+    },
+  };
+  const store = memoryStorage({
+    omni_membership_preview_session: JSON.stringify({
+      session_token: 'preview_member_token',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }),
+  });
+  auth.signOutPreview(win, store);
+  assert.equal(store.getItem('omni_membership_preview_session'), null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://onemission-omni-chat.azurewebsites.net/api/membership-preview/session/revoke');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer preview_member_token');
+  assert.equal(calls[0].opts.keepalive, true);
+
+  const liveCalls = [];
+  await auth.revokePreviewSession(function (url, opts) {
+    liveCalls.push({ url, opts });
+    return Promise.resolve({ ok: true });
+  }, 'live_member_session');
+  assert.equal(liveCalls.length, 0);
+});
+
+test('live overlay usage is labeled as the last 7 days and credits are an estimated value', () => {
+  const mapped = status.statusFromResponses(
+    {
+      ok: true,
+      member: {
+        live_overlay: true,
+        plan: 'basic',
+        plan_status: 'existing',
+        prepaid_credits: 12,
+        prepaid_balance_usd: '1.20',
+        prepaid_balance_label: 'Estimated credit value. This may include free credits.',
+      },
+    },
+    {
+      ok: true,
+      member: {
+        live_overlay: true,
+        plan: 'basic',
+        plan_status: 'existing',
+        prepaid_credits: 12,
+        prepaid_balance_usd: '1.20',
+      },
+      prepaid_balance_label: 'Estimated credit value. This may include free credits.',
+      this_period: {
+        ai_usage_count: 3,
+        sms_segments: 1,
+        equivalent_cost_usd: '0.18',
+        period_days: 7,
+        source: 'usage_events',
+      },
+    },
+    Date.now()
+  );
+  assert.equal(mapped.usage.sub, 'Last 7 days');
+  assert.equal(mapped.usage.periodLabel, 'Last 7 days');
+  assert.match(mapped.credits.balanceLabel, /may include free credits/);
+  assert.equal(mapped.credits.balanceLabel.toLowerCase().includes('purchased'), false);
+  assert.match(status.formatWhen('2026-12-31T00:00:00.000Z'), /ET|EST|EDT/);
+});
+
+test('production config does not add localhost allowances', () => {
+  const vercel = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+  assert.equal(vercel.includes('localhost'), false);
+  assert.equal(vercel.includes('127.0.0.1'), false);
+  assert.equal(vercel.includes('OMNI_MEMBERSHIP_PREVIEW_ALLOW_LOCALHOST'), false);
 });
 
 test('status bar script is shared and pages stay intact', () => {

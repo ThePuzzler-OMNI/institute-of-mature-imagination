@@ -72,12 +72,20 @@
   }
 
   function readPreviewSession(storage) {
+    var auth = authApi();
+    if (auth && auth.readPreviewSession) return auth.readPreviewSession(storage, Date.now());
     if (!storage) return null;
     try {
       var raw = storage.getItem(SESSION_KEY);
       if (!raw) return null;
       var data = JSON.parse(raw);
-      if (!data || typeof data.session_token !== 'string' || !data.session_token) return null;
+      if (!data || typeof data.session_token !== 'string' || data.session_token.indexOf('preview_') !== 0) return null;
+      if (data.session_token.indexOf('preview_steward_') === 0) return null;
+      var expires = Date.parse(data.expires_at || '');
+      if (!isFinite(expires) || expires <= Date.now()) {
+        clearPreviewSession(storage);
+        return null;
+      }
       return data;
     } catch (e) {
       return null;
@@ -125,7 +133,7 @@
         timeZoneName: 'short',
       }).format(d);
     } catch (e) {
-      return d.toISOString();
+      return new Date(d.getTime()).toLocaleString('en-US', { timeZone: 'America/New_York' }) + ' ET';
     }
   }
 
@@ -236,10 +244,16 @@
       credits: {
         value: credits == null ? '—' : String(credits),
         sub: credits == null ? 'Unavailable' : 'Credits',
+        balanceUsd: moneyFromUsd(member.prepaid_balance_usd || (usageBody && usageBody.member && usageBody.member.prepaid_balance_usd)),
+        balanceLabel:
+          (usageBody && usageBody.prepaid_balance_label) ||
+          member.prepaid_balance_label ||
+          'Estimated credit value. This may include free credits.',
       },
       usage: {
         value: usageUsd == null ? '—' : moneyFromUsd(usageUsd),
-        sub: usageUsd == null ? 'Unavailable' : 'Used',
+        sub: usageUsd == null ? 'Unavailable' : liveOverlay ? 'Last 7 days' : 'Used',
+        periodLabel: liveOverlay ? 'Last 7 days' : 'This period',
         ai: numberOrNull(period.ai_usage_count),
         sms: numberOrNull(period.sms_segments),
         measured: period.measured_cost_usd || null,
@@ -381,6 +395,10 @@
         fetchJson(win.fetch.bind(win), API + '/api/membership-preview/me/usage', previewSession.session_token),
       ]).then(
         function (pair) {
+          if (pair[0].status === 401 || pair[1].status === 401) {
+            clearPreviewSession(sessionStore);
+            return unavailableStatus('Membership details are unavailable. Refresh sign-in or open My usage.');
+          }
           if (!pair[0].ok && !pair[1].ok) {
             return unavailableStatus('Membership details are unavailable. Refresh sign-in or open My usage.');
           }
@@ -512,7 +530,9 @@
       return (
         '<h2>Credits</h2><p class="oms-hero" style="color:#fbbf24">' +
         status.credits.value +
-        '</p><p class="oms-muted">Your remaining credit balance</p>' +
+        '</p><p class="oms-muted">' +
+        (status.credits.balanceLabel || 'Estimated credit value. This may include free credits.') +
+        '</p>' +
         history +
         sample
       );
@@ -520,7 +540,9 @@
     return (
       '<h2>Usage</h2><p class="oms-hero" style="color:#93c5fd">' +
       status.usage.value +
-      '</p><p class="oms-muted">Estimated cost for this period</p>' +
+      '</p><p class="oms-muted">Estimated cost for ' +
+      (status.usage.periodLabel === 'Last 7 days' ? 'the last 7 days' : 'this period') +
+      '</p>' +
       '<div class="oms-row"><span>AI usage</span><span>' +
       (status.usage.ai == null ? 'Unavailable' : status.usage.ai + ' uses') +
       '</span></div>' +
@@ -658,7 +680,8 @@
     if (!session && !sampleMode) {
       hideBar(win);
       try {
-        clearPreviewSession(win.sessionStorage);
+        if (auth && auth.signOutPreview) auth.signOutPreview(win, win.sessionStorage);
+        else clearPreviewSession(win.sessionStorage);
       } catch (e2) {}
       return Promise.resolve(false);
     }

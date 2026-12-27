@@ -60,7 +60,7 @@ Then open `http://localhost:3000/?OMNI_MEMBERSHIP_PREVIEW=1` and sign in with th
 
 `https://onemissionnetworkandinstitute.org/profile.html#my-usage`
 
-Turn the preview off with `?OMNI_MEMBERSHIP_PREVIEW=0`. Production hosts ignore the flag. This site does not send preview writes to the live backend.
+Turn the preview off with `?OMNI_MEMBERSHIP_PREVIEW=0`. Production hosts ignore the flag. This site does not send preview writes to the live backend. Local review stays on localhost only. Production configuration does not allow localhost origins. Sign-out revokes the preview session on the server and still completes the existing hub sign-out if that revoke is slow or fails.
 
 ## Deploy (steward / Build)
 
