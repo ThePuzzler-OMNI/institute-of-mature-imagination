@@ -56,7 +56,7 @@ To review the enabled preview locally:
 npx --yes serve .
 ```
 
-Then open `http://localhost:3000/?OMNI_MEMBERSHIP_PREVIEW=1`, use the existing Sign in handoff, and look for **My usage**. That link opens the shared hub view:
+Then open `http://localhost:3000/?OMNI_MEMBERSHIP_PREVIEW=1` and sign in with a local display session, or use the existing Sign in handoff. Signed-in members see the membership status bar. Local review uses labeled fictional sample data. Detail panels link to the shared hub usage view:
 
 `https://onemissionnetworkandinstitute.org/profile.html#my-usage`
 

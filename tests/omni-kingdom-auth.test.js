@@ -338,8 +338,8 @@ test('every html page loads the shared control, and the nav stays visible on a p
 
 test('handoff verify uses a CORS simple request so Azure preflight cannot strip it', () => {
   const source = fs.readFileSync(path.join(ROOT, 'js/omni-kingdom-auth.js'), 'utf8');
-  assert.match(source, /Content-Type': 'text\/plain'/);
-  assert.equal(source.includes("Content-Type': 'application/json'"), false);
+  assert.match(source, /handoff\/verify[\s\S]*Content-Type': 'text\/plain'/);
+  assert.match(source, /handoff\/member-session[\s\S]*Content-Type': 'application\/json'/);
 });
 
 test('vercel.json permanently redirects .com hosts to .org and ships a hub-safe CSP', () => {

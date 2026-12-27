@@ -13,9 +13,10 @@
  * verify still leaves the control on "Sign in".
  *
  * Membership preview (OMNI_MEMBERSHIP_PREVIEW) is off by default. On a local
- * review host only, ?OMNI_MEMBERSHIP_PREVIEW=1 lets a signed-in member open
- * the shared hub view at {hub}/profile.html#my-usage. Production hosts ignore
- * the flag. This site never writes preview usage or billing data.
+ * review host only, ?OMNI_MEMBERSHIP_PREVIEW=1 shows the membership status
+ * bar. Production hosts ignore the flag. When the flag is on, a successful
+ * handoff also asks the hub for a member-only preview session. This site
+ * never writes preview usage or billing data.
  */
 (function (root) {
   'use strict';
@@ -26,6 +27,7 @@
   var PROFILE_URL = HUB + '/profile.html';
   var USAGE_URL = PROFILE_URL + '#my-usage';
   var PREVIEW_FLAG = 'OMNI_MEMBERSHIP_PREVIEW';
+  var PREVIEW_SESSION_KEY = 'omni_membership_preview_session';
   var CONTROL_ID = 'omni-kingdom-auth';
 
   var CSS =
@@ -231,9 +233,6 @@
     if (short) {
       links.push({ kind: 'profile', text: short, href: PROFILE_URL });
     }
-    if (previewOn) {
-      links.push({ kind: 'usage', text: 'My usage', href: USAGE_URL });
-    }
     links.push({ kind: 'signout', text: 'Sign out', href: buildHandoffSignout(back) });
     return links;
   }
@@ -326,8 +325,82 @@
       location: win.location,
       history: win.history,
       localStorage: safeStorage(win),
+      sessionStorage: safeSessionStorage(win),
       fetch: fetchFn,
     };
+  }
+
+  function clearPreviewSession(storage) {
+    if (!storage) return;
+    try {
+      storage.removeItem(PREVIEW_SESSION_KEY);
+    } catch (e) {}
+  }
+
+  function savePreviewSession(storage, body, origin) {
+    if (!storage || !body || body.ok !== true || body.role !== 'member' || !body.session_token) return false;
+    try {
+      storage.setItem(
+        PREVIEW_SESSION_KEY,
+        JSON.stringify({
+          session_token: String(body.session_token),
+          token_type: body.token_type == null ? '' : String(body.token_type),
+          origin: body.origin == null ? String(origin || '') : String(body.origin),
+        })
+      );
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function exchangeMemberSession(fetchFn, token) {
+    return fetchFn(HUB + '/api/kingdom/handoff/member-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      credentials: 'omit',
+      body: JSON.stringify({ token: token }),
+    }).then(function (res) {
+      return res.json().then(
+        function (data) {
+          return { httpOk: !!res.ok, body: data || {} };
+        },
+        function () {
+          return { httpOk: false, body: {} };
+        }
+      );
+    });
+  }
+
+  function previewEnabledForEnv(env) {
+    var loc = (env && env.location) || {};
+    return membershipPreviewEnabled(loc, env && env.sessionStorage);
+  }
+
+  function loadStatusBar(win) {
+    if (!win || !win.document) return;
+    if (win.omniMembershipStatusPaint) {
+      try {
+        win.omniMembershipStatusPaint();
+      } catch (e) {}
+      return;
+    }
+    if (!previewEnabledForEnv(browserEnv(win))) return;
+    if (win.document.querySelector('script[data-omni-membership-status="1"]')) return;
+    var src = '/js/omni-membership-status.js';
+    var scripts = win.document.getElementsByTagName('script');
+    for (var i = scripts.length - 1; i >= 0; i--) {
+      var resolved = scripts[i].src || '';
+      if (resolved.indexOf('omni-kingdom-auth.js') !== -1) {
+        src = resolved.replace(/omni-kingdom-auth\.js(\?[^#]*)?$/, 'omni-membership-status.js$1');
+        break;
+      }
+    }
+    var s = win.document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-omni-membership-status', '1');
+    (win.document.head || win.document.documentElement).appendChild(s);
   }
 
   function verifyToken(fetchFn, token) {
@@ -371,7 +444,6 @@
     var token = parsed.token;
     return verifyToken(env.fetch, token).then(
       function (result) {
-        strip();
         var now = Date.now();
         var session = sessionFromVerify(result.httpOk, result.body, now);
         if (session && env.localStorage) {
@@ -379,7 +451,21 @@
             env.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
           } catch (e) {}
         }
-        return !!session;
+        var previewWork = Promise.resolve(false);
+        if (session && previewEnabledForEnv(env)) {
+          previewWork = exchangeMemberSession(env.fetch, token).then(
+            function (exchanged) {
+              return savePreviewSession(env.sessionStorage, exchanged.httpOk ? exchanged.body : null, loc.origin);
+            },
+            function () {
+              return false;
+            }
+          );
+        }
+        return previewWork.then(function () {
+          strip();
+          return !!session;
+        });
       },
       function () {
         strip();
@@ -427,6 +513,9 @@
       if (spec.kind === 'signout') {
         a.addEventListener('click', function () {
           clearSession(storage);
+          try {
+            clearPreviewSession(doc.defaultView && doc.defaultView.sessionStorage);
+          } catch (e) {}
         });
       }
       el.appendChild(a);
@@ -468,7 +557,10 @@
       (!before || existing.nextSibling === before) &&
       existing.getAttribute('data-state') === state &&
       existing.firstChild;
-    if (placed) return;
+    if (placed) {
+      loadStatusBar(win);
+      return;
+    }
 
     var parentIsNav = String(parent.tagName || '').toLowerCase() === 'nav' || !!closestNav(parent);
     var el = existing;
@@ -487,6 +579,7 @@
       fillAccount(el, session, win.location || {}, storage, previewOn);
     }
     matchNavColor(doc, el);
+    loadStatusBar(win);
   }
 
   function observe(win) {
@@ -575,6 +668,10 @@
     PROFILE_URL: PROFILE_URL,
     USAGE_URL: USAGE_URL,
     PREVIEW_FLAG: PREVIEW_FLAG,
+    PREVIEW_SESSION_KEY: PREVIEW_SESSION_KEY,
+    exchangeMemberSession: exchangeMemberSession,
+    savePreviewSession: savePreviewSession,
+    clearPreviewSession: clearPreviewSession,
     buildReturnUrl: buildReturnUrl,
     buildHandoffStart: buildHandoffStart,
     buildHandoffSignout: buildHandoffSignout,
@@ -599,6 +696,7 @@
   }
 
   if (typeof document !== 'undefined') {
+    root.omniKingdomAuth = api;
     api.boot(root);
   }
 })(typeof window !== 'undefined' ? window : this);

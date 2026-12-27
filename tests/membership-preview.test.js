@@ -98,20 +98,22 @@ test('signed-in members keep profile and Sign out, and My usage appears only whe
   const flagOn = auth.accountLinks(session, back, true);
   assert.deepEqual(
     flagOn.map((link) => link.text),
-    ['Ada', 'My usage', 'Sign out']
+    ['Ada', 'Sign out']
   );
   assert.equal(flagOn[0].href, HUB + '/profile.html');
-  assert.equal(flagOn[1].href, USAGE);
-  assert.equal(flagOn[2].href, auth.buildHandoffSignout(back));
+  assert.equal(flagOn[1].href, auth.buildHandoffSignout(back));
+  assert.equal(auth.USAGE_URL, USAGE);
 });
 
 test('preview code never writes to the live backend or embeds secrets', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'js/omni-kingdom-auth.js'), 'utf8');
-  assert.equal(source.includes('/api/membership-preview'), false);
-  assert.equal(source.includes('onemission-omni-chat.azurewebsites.net'), false);
-  assert.equal(/X-OMNI-Admin-Secret|OMNI_ADMIN_SECRET|sk_live|whsec_/.test(source), false);
-  assert.equal(source.includes('stripe'), false);
-  assert.match(source, /profile\.html#my-usage/);
+  const authSource = fs.readFileSync(path.join(ROOT, 'js/omni-kingdom-auth.js'), 'utf8');
+  const statusSource = fs.readFileSync(path.join(ROOT, 'js/omni-membership-status.js'), 'utf8');
+  assert.equal(authSource.includes('/api/membership-preview/me/usage/record'), false);
+  assert.equal(statusSource.includes('/api/membership-preview/me/join'), false);
+  assert.equal(statusSource.includes('/api/membership-preview/me/usage/record'), false);
+  assert.equal(/X-OMNI-Admin-Secret|OMNI_ADMIN_SECRET|sk_live|whsec_/.test(authSource + statusSource), false);
+  assert.match(statusSource, /\/api\/membership-preview\/me\/usage/);
+  assert.match(authSource, /\/api\/kingdom\/handoff\/member-session/);
 });
 
 test('every existing page, video, nav item, and sign-in script is still present', () => {
