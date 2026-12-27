@@ -19,14 +19,15 @@
     '#' + BAR_ID + '{box-sizing:border-box;color:#e8e4ff;font:600 13px/1.25 system-ui,sans-serif;}' +
     '#' + BAR_ID + ' *{box-sizing:border-box;}' +
     '#' + BAR_ID + ' .oms-bar{display:flex;align-items:stretch;justify-content:space-between;gap:0.25rem;}' +
-    '#' + BAR_ID + ' .oms-item{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.15rem;margin:0;padding:0.45rem 0.3rem;border:0;border-radius:0.9rem;background:transparent;color:inherit;cursor:pointer;}' +
+    '#' + BAR_ID + ' .oms-item{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.12rem;margin:0;padding:0.4rem 0.2rem;border:0;border-radius:0.9rem;background:transparent;color:inherit;cursor:pointer;}' +
     '#' + BAR_ID + ' .oms-item:focus-visible{outline:2px solid #c4b5fd;outline-offset:2px;}' +
     '#' + BAR_ID + ' .oms-item[aria-expanded="true"]{background:rgba(139,92,246,0.16);}' +
-    '#' + BAR_ID + ' .oms-value{font-size:0.92rem;font-weight:700;white-space:nowrap;}' +
-    '#' + BAR_ID + ' .oms-sub{font-size:0.68rem;font-weight:500;color:rgba(232,228,255,0.72);white-space:nowrap;}' +
-    '#' + BAR_ID + ' .oms-ico{width:1.15rem;height:1.15rem;display:block;}' +
-    '#' + BAR_ID + ' .oms-meter{width:2.4rem;height:0.28rem;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;}' +
-    '#' + BAR_ID + ' .oms-meter>span{display:block;height:100%;background:#34d399;}' +
+    '#' + BAR_ID + ' .oms-copy{display:flex;flex-direction:column;align-items:center;min-width:0;}' +
+    '#' + BAR_ID + ' .oms-value{display:block;font-size:0.92rem;font-weight:700;line-height:1.15;white-space:nowrap;}' +
+    '#' + BAR_ID + ' .oms-sub{display:block;margin-top:0.08rem;font-size:0.68rem;font-weight:500;line-height:1.15;color:rgba(232,228,255,0.72);white-space:nowrap;}' +
+    '#' + BAR_ID + ' .oms-ico{width:1.15rem;height:1.15rem;display:block;flex:0 0 auto;}' +
+    '#' + BAR_ID + ' .oms-meter{display:block;width:2.2rem;height:0.22rem;margin-top:0.18rem;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;}' +
+    '#' + BAR_ID + ' .oms-meter>span{display:block;height:100%;max-height:0.22rem;background:#34d399;}' +
     '#' + BAR_ID + ' .oms-panel{position:absolute;z-index:60;width:min(22rem,calc(100vw - 1.5rem));padding:1rem 1rem 0.9rem;border-radius:1.1rem;background:#12182a;border:1px solid rgba(255,255,255,0.1);box-shadow:0 18px 40px rgba(0,0,0,0.45);color:#e8e4ff;}' +
     '#' + BAR_ID + ' .oms-panel h2{margin:0 1.6rem 0.45rem 0;font-size:1.05rem;}' +
     '#' + BAR_ID + ' .oms-close{position:absolute;top:0.55rem;right:0.55rem;width:2rem;height:2rem;border:0;border-radius:999px;background:transparent;color:#e8e4ff;font-size:1.2rem;cursor:pointer;}' +
@@ -39,14 +40,16 @@
     '#' + BAR_ID + '.oms-desktop{display:flex;justify-content:center;padding:0.55rem 0.75rem 0.15rem;position:relative;}' +
     '#' + BAR_ID + '.oms-desktop .oms-bar{width:min(42rem,100%);padding:0.2rem;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(255,255,255,0.1);}' +
     '#' + BAR_ID + '.oms-desktop .oms-item{flex-direction:row;gap:0.45rem;padding:0.45rem 0.7rem;}' +
-    '#' + BAR_ID + '.oms-desktop .oms-copy{display:flex;flex-direction:column;align-items:flex-start;min-width:0;}' +
+    '#' + BAR_ID + '.oms-desktop .oms-copy{align-items:flex-start;}' +
+    '#' + BAR_ID + '.oms-mobile .oms-item{flex-direction:column;align-items:center;}' +
+    '#' + BAR_ID + '.oms-mobile .oms-copy{align-items:center;width:100%;}' +
     '#' + BAR_ID + '.oms-desktop .oms-panel{top:calc(100% - 0.1rem);left:50%;transform:translateX(-50%);}' +
     '#' + BAR_ID + '.oms-mobile{position:fixed;left:0.6rem;right:0.6rem;bottom:calc(0.55rem + env(safe-area-inset-bottom,0px));z-index:50;padding:0.35rem;border-radius:1.15rem;background:rgba(10,14,28,0.96);border:1px solid rgba(255,255,255,0.1);box-shadow:0 10px 30px rgba(0,0,0,0.4);}' +
     '#' + BAR_ID + '.oms-mobile .oms-panel{left:0;right:0;bottom:calc(100% + 0.45rem);width:auto;z-index:10002;}' +
-    'body.oms-status-open-mobile{padding-bottom:calc(7.2rem + env(safe-area-inset-bottom,0px));}' +
-    'body.oms-status-open-mobile #omni-fb-btn{bottom:calc(6.5rem + env(safe-area-inset-bottom,0px));}' +
+    'body.oms-status-open-mobile{padding-bottom:calc(8.4rem + env(safe-area-inset-bottom,0px));}' +
+    'body.oms-status-open-mobile #omni-fb-btn{bottom:calc(7.6rem + env(safe-area-inset-bottom,0px));}' +
     'body.oms-panel-open #omni-fb-btn{visibility:hidden;}' +
-    '@media (max-width:390px){#' + BAR_ID + ' .oms-value{font-size:0.82rem;}#' + BAR_ID + ' .oms-sub{font-size:0.62rem;}}';
+    '@media (max-width:390px){#' + BAR_ID + ' .oms-value{font-size:0.84rem;}#' + BAR_ID + ' .oms-sub{font-size:0.64rem;}}';
 
   function authApi() {
     return root.omniKingdomAuth || (typeof module === 'object' && module.exports && typeof document === 'undefined' ? require('./omni-kingdom-auth.js') : null);

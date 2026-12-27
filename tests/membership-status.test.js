@@ -168,5 +168,8 @@ test('status bar script is shared and pages stay intact', () => {
   assert.match(authSource, /omni-membership-status\.js/);
   assert.match(statusSource, /View usage history/);
   assert.match(statusSource, /safe-area-inset-bottom/);
+  assert.match(statusSource, /\.oms-mobile \.oms-item\{flex-direction:column/);
+  assert.match(statusSource, /\.oms-copy\{display:flex;flex-direction:column/);
+  assert.match(statusSource, /\.oms-meter\{display:block;width:2\.2rem;height:0\.22rem/);
   assert.equal(statusSource.includes('X-OMNI-Admin-Secret'), false);
 });
