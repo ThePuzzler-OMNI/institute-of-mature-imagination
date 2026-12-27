@@ -11,6 +11,11 @@
  *
  * If the hub is not deployed yet, Sign in stays an ordinary link and a failed
  * verify still leaves the control on "Sign in".
+ *
+ * Membership preview (OMNI_MEMBERSHIP_PREVIEW) is off by default. On a local
+ * review host only, ?OMNI_MEMBERSHIP_PREVIEW=1 lets a signed-in member open
+ * the shared hub view at {hub}/profile.html#my-usage. Production hosts ignore
+ * the flag. This site never writes preview usage or billing data.
  */
 (function (root) {
   'use strict';
@@ -19,6 +24,8 @@
   var SESSION_KEY = 'omni_kingdom_session';
   var SESSION_MS = 14 * 24 * 60 * 60 * 1000;
   var PROFILE_URL = HUB + '/profile.html';
+  var USAGE_URL = PROFILE_URL + '#my-usage';
+  var PREVIEW_FLAG = 'OMNI_MEMBERSHIP_PREVIEW';
   var CONTROL_ID = 'omni-kingdom-auth';
 
   var CSS =
@@ -155,7 +162,66 @@
     };
   }
 
-  function accountLinks(session, returnUrl) {
+  function flagOnValue(value) {
+    var v = String(value == null ? '' : value)
+      .replace(/^\s+|\s+$/g, '')
+      .toLowerCase();
+    return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+  }
+
+  function flagOffValue(value) {
+    var v = String(value == null ? '' : value)
+      .replace(/^\s+|\s+$/g, '')
+      .toLowerCase();
+    return v === '0' || v === 'false' || v === 'no' || v === 'off';
+  }
+
+  function isLocalReviewHost(hostname) {
+    var h = String(hostname || '').toLowerCase();
+    if (h.charAt(0) === '[' && h.charAt(h.length - 1) === ']') h = h.slice(1, -1);
+    return h === '' || h === 'localhost' || h === '127.0.0.1' || h === '::1';
+  }
+
+  function queryPreviewValue(search) {
+    var raw = String(search || '');
+    if (raw.charAt(0) === '?') raw = raw.slice(1);
+    if (!raw) return '';
+    var parts = raw.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = decodePart(eq === -1 ? part : part.slice(0, eq));
+      if (key === PREVIEW_FLAG) return eq === -1 ? '1' : decodePart(part.slice(eq + 1));
+    }
+    return '';
+  }
+
+  function membershipPreviewEnabled(loc, storage) {
+    loc = loc || {};
+    if (!isLocalReviewHost(loc.hostname)) return false;
+    var query = queryPreviewValue(loc.search);
+    if (flagOnValue(query)) return true;
+    if (flagOffValue(query)) return false;
+    if (!storage) return false;
+    try {
+      return flagOnValue(storage.getItem(PREVIEW_FLAG));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function rememberPreviewFlag(loc, storage) {
+    loc = loc || {};
+    if (!storage || !isLocalReviewHost(loc.hostname)) return;
+    var query = queryPreviewValue(loc.search);
+    try {
+      if (flagOnValue(query)) storage.setItem(PREVIEW_FLAG, '1');
+      else if (flagOffValue(query)) storage.removeItem(PREVIEW_FLAG);
+    } catch (e) {}
+  }
+
+  function accountLinks(session, returnUrl, previewOn) {
     var back = returnUrl || '';
     if (!session) {
       return [{ kind: 'signin', text: 'Sign in', href: buildHandoffStart(back) }];
@@ -164,6 +230,9 @@
     var short = firstName(session.name);
     if (short) {
       links.push({ kind: 'profile', text: short, href: PROFILE_URL });
+    }
+    if (previewOn) {
+      links.push({ kind: 'usage', text: 'My usage', href: USAGE_URL });
     }
     links.push({ kind: 'signout', text: 'Sign out', href: buildHandoffSignout(back) });
     return links;
@@ -224,6 +293,18 @@
     try {
       var storage = win.localStorage;
       var probe = '__omni_kingdom_probe';
+      storage.setItem(probe, '1');
+      storage.removeItem(probe);
+      return storage;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function safeSessionStorage(win) {
+    try {
+      var storage = win.sessionStorage;
+      var probe = '__omni_kingdom_preview_probe';
       storage.setItem(probe, '1');
       storage.removeItem(probe);
       return storage;
@@ -324,15 +405,15 @@
     return null;
   }
 
-  function stateToken(session, loc) {
+  function stateToken(session, loc, previewOn) {
     var who = session ? 'in:' + session.name + ':' + session.exp_local : 'out';
-    return who + '|' + buildReturnUrl(loc);
+    return who + '|' + buildReturnUrl(loc) + '|preview:' + (previewOn ? '1' : '0');
   }
 
-  function fillAccount(el, session, loc, storage) {
+  function fillAccount(el, session, loc, storage, previewOn) {
     var doc = el.ownerDocument;
-    var links = accountLinks(session, buildReturnUrl(loc));
-    el.setAttribute('data-state', stateToken(session, loc));
+    var links = accountLinks(session, buildReturnUrl(loc), previewOn);
+    el.setAttribute('data-state', stateToken(session, loc, previewOn));
     while (el.firstChild) el.removeChild(el.firstChild);
     for (var i = 0; i < links.length; i++) {
       var spec = links[i];
@@ -342,6 +423,7 @@
       a.className = spec.kind === 'profile' ? 'omni-kingdom-name' : 'omni-kingdom-action';
       a.rel = 'noopener';
       if (spec.kind === 'profile') a.title = 'One Mission profile';
+      if (spec.kind === 'usage') a.title = 'Membership and usage';
       if (spec.kind === 'signout') {
         a.addEventListener('click', function () {
           clearSession(storage);
@@ -374,8 +456,11 @@
     var parent = mount.parent;
     var before = mount.before || null;
     var storage = safeStorage(win);
+    var previewStore = safeSessionStorage(win);
+    rememberPreviewFlag(win.location || {}, previewStore);
+    var previewOn = membershipPreviewEnabled(win.location || {}, previewStore);
     var session = readSession(storage, Date.now());
-    var state = stateToken(session, win.location || {});
+    var state = stateToken(session, win.location || {}, previewOn);
     var existing = doc.getElementById(CONTROL_ID);
     var placed =
       existing &&
@@ -399,7 +484,7 @@
       else parent.appendChild(el);
     }
     if (el.getAttribute('data-state') !== state || !el.firstChild) {
-      fillAccount(el, session, win.location || {}, storage);
+      fillAccount(el, session, win.location || {}, storage, previewOn);
     }
     matchNavColor(doc, el);
   }
@@ -488,6 +573,8 @@
     SESSION_KEY: SESSION_KEY,
     SESSION_MS: SESSION_MS,
     PROFILE_URL: PROFILE_URL,
+    USAGE_URL: USAGE_URL,
+    PREVIEW_FLAG: PREVIEW_FLAG,
     buildReturnUrl: buildReturnUrl,
     buildHandoffStart: buildHandoffStart,
     buildHandoffSignout: buildHandoffSignout,
@@ -497,6 +584,9 @@
     readSession: readSession,
     clearSession: clearSession,
     sessionFromVerify: sessionFromVerify,
+    isLocalReviewHost: isLocalReviewHost,
+    membershipPreviewEnabled: membershipPreviewEnabled,
+    rememberPreviewFlag: rememberPreviewFlag,
     accountLinks: accountLinks,
     chooseMount: chooseMount,
     consumeHandoff: consumeHandoff,

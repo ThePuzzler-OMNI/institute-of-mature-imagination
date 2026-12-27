@@ -46,6 +46,22 @@ Open `index.html` in a browser, or:
 npx --yes serve .
 ```
 
+## Membership preview (local review)
+
+The membership preview is off by default, including on the production site. Signed-in members keep the existing profile name link and Sign out control.
+
+To review the enabled preview locally:
+
+```bash
+npx --yes serve .
+```
+
+Then open `http://localhost:3000/?OMNI_MEMBERSHIP_PREVIEW=1`, use the existing Sign in handoff, and look for **My usage**. That link opens the shared hub view:
+
+`https://onemissionnetworkandinstitute.org/profile.html#my-usage`
+
+Turn the preview off with `?OMNI_MEMBERSHIP_PREVIEW=0`. Production hosts ignore the flag. This site does not send preview writes to the live backend.
+
 ## Deploy (steward / Build)
 
 1. Repo pushed to GitHub  
